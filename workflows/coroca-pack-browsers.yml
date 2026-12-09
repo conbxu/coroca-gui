@@ -1,0 +1,65 @@
+# coroca pack browsers: 圧縮保存ライブラリ(coroca/pack)を、Nodeと3つのブラウザエンジンで検証・計測する
+# 置き場所: .github/workflows/coroca-pack-browsers.yml
+#
+#   ・Node で 20件のテスト(意味の一致・境界ケース・深いネスト・破損入力・互換性)
+#   ・Chromium / Firefox / WebKit(= Safari と同じ JavaScriptCore) で、同じ検証 + 性能計測
+#   ・結果は Summary の表(エンジンごとの比較)と、成果物 coroca-pack-browsers(JSON)に出る
+# 手動実行(ブロック数を指定できる)のほか、coroca/pack を変更した push でも自動で動く
+name: coroca pack browsers
+
+on:
+  workflow_dispatch:
+    inputs:
+      blocks:
+        description: '性能計測のブロック数。WebKitやメモリの少ない環境を考えて 100000 が無難(大きく試すなら 300000)'
+        type: string
+        default: '100000'
+  push:
+    branches: [develop, main]
+    paths:
+      - 'coroca/pack/**'
+      - '.github/workflows/coroca-pack-browsers.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coroca-pack-browsers-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+
+      - name: Node tests (20)
+        run: node coroca/pack/test/run.mjs
+
+      - name: Install Playwright with Chromium, Firefox and WebKit
+        run: |
+          set -e
+          python3 -m venv "$RUNNER_TEMP/pw"
+          PY="$RUNNER_TEMP/pw/bin/python"
+          "$PY" -m pip install --quiet --disable-pip-version-check playwright
+          "$PY" -m playwright install --with-deps chromium firefox webkit
+
+      # 動かせなかったエンジンは「利用不可」と表示されるだけ。検証の失敗やページのエラーがあるとこのステップが失敗する
+      - name: Browser suite (Chromium / Firefox / WebKit)
+        env:
+          BLOCKS: ${{ inputs.blocks || '100000' }}
+        run: |
+          "$RUNNER_TEMP/pw/bin/python" coroca/pack/test/browser-suite.py --blocks "$BLOCKS" --out coroca-pack-browsers
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: coroca-pack-browsers
+          path: coroca-pack-browsers
+          retention-days: 30
+          if-no-files-found: ignore

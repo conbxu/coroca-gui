@@ -1,0 +1,58 @@
+<!-- SPDX-License-Identifier: GPL-3.0-only
+     Copyright (c) 2026 coroca contributors -->
+<!doctype html>
+<meta charset="utf-8">
+<title>coroca-pack browser smoke test</title>
+<script type="module">
+import { makeProject } from './synth.js';
+import { compactProject, encodePack, decodePack, verifyProject, saveCoroca, loadCoroca, listCodecs } from '../src/index.js';
+
+(async () => {
+  const out = { codecs: listCodecs(), ua: navigator.userAgent };
+  try {
+    const p = makeProject({ blocks: 30000, sprites: 10, seed: 5 });
+    const c = compactProject(p).project;
+    const t0 = performance.now();
+    const { bytes, info } = encodePack(c);
+    const t1 = performance.now();
+    const back = decodePack(bytes);
+    const t2 = performance.now();
+    out.packOk = verifyProject(c, back);
+    out.fallbacks = info.fallbacks.length;
+    out.packBytes = bytes.length;
+    out.packMs = Math.round(t1 - t0);
+    out.unpackMs = Math.round(t2 - t1);
+
+    const svg = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg">' + '<path d="M0 0L10 10"/>'.repeat(300) + '</svg>');
+    const png = crypto.getRandomValues(new Uint8Array(4000));
+    const assets = new Map([
+      ['0123456789abcdef0123456789abcdef.svg', svg],
+      ['fedcba9876543210fedcba9876543210.png', png],
+    ]);
+    const { data, report } = await saveCoroca(p, assets, { level: 'fast' });
+    const loaded = await loadCoroca(data);
+    const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+    out.containerOk =
+      verifyProject(c, loaded.project) &&
+      loaded.assets.size === 2 &&
+      same(loaded.assets.get('0123456789abcdef0123456789abcdef.svg'), svg) &&
+      same(loaded.assets.get('fedcba9876543210fedcba9876543210.png'), png);
+    out.codec = report.codec;
+    out.total = data.length;
+    const r2 = await saveCoroca(p, assets, { level: 'max' }); // ブラウザにbrotliは無いので deflate-raw に自動で落ちる
+    out.maxCodec = r2.report.codec;
+    // brotli/zstd のファイルをこの環境で開くと、わかりやすいエラーになる
+    try {
+      const fake = data.slice();
+      fake[6] = 2; // プロジェクト部のコーデックIDを brotli に偽装
+      await loadCoroca(fake);
+      out.missingCodecMessage = 'NO ERROR (unexpected)';
+    } catch (e) {
+      out.missingCodecMessage = String(e.message).slice(0, 80);
+    }
+  } catch (e) {
+    out.error = String((e && e.stack) || e);
+  }
+  window.__result = out;
+})();
+</script>
